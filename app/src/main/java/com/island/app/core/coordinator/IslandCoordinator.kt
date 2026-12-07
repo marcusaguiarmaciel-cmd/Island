@@ -55,11 +55,13 @@ class IslandCoordinator(
         val activeIndex: Int = 0,
         val isFullscreenDetected: Boolean = false,
         val isLandscapeDetected: Boolean = false,
-        val cutoutInfo: CutoutInfo = CutoutDetector.detect(appContext),
+        val cutoutInfo: CutoutInfo = CutoutInfo(),
         val engineMode: OverlayEngineMode = OverlayEngineMode.None
     )
 
-    private val internalState = MutableStateFlow(InternalState())
+    private val internalState = MutableStateFlow(
+        InternalState(cutoutInfo = CutoutDetector.detect(appContext))
+    )
     private var autoCollapseJob: Job? = null
 
     val uiState: StateFlow<IslandUiState> = combine(
