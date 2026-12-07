@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,10 +27,35 @@ import androidx.compose.ui.unit.dp
 import com.island.app.core.coordinator.IslandUiState
 import com.island.app.core.model.IslandActivity
 import com.island.app.core.model.IslandState
+import com.island.app.ui.island.content.CallCompactContent
+import com.island.app.ui.island.content.CallExpandedContent
+import com.island.app.ui.island.content.CallMinimalBubbleContent
 import com.island.app.ui.island.content.DemoCompactContent
 import com.island.app.ui.island.content.DemoExpandedContent
 import com.island.app.ui.island.content.DemoMinimalBubbleContent
+import com.island.app.ui.island.content.MediaCompactContent
+import com.island.app.ui.island.content.MediaExpandedContent
+import com.island.app.ui.island.content.MediaMinimalBubbleContent
 import kotlin.math.abs
+
+@Immutable
+data class IslandOverlayCallbacks(
+    val onTap: () -> Unit,
+    val onLongPress: () -> Unit,
+    val onSwipeUp: () -> Unit,
+    val onSwipeHorizontal: (direction: Int) -> Unit,
+    val onDemoTogglePlayPause: () -> Unit,
+    val onMediaPlayPause: () -> Unit,
+    val onMediaSkipPrevious: () -> Unit,
+    val onMediaSkipNext: () -> Unit,
+    val onMediaSeekTo: (Long) -> Unit,
+    val onMediaOpenApp: () -> Unit,
+    val onCallAnswer: (IslandActivity.Call) -> Unit,
+    val onCallDeclineOrHangup: (IslandActivity.Call) -> Unit,
+    val onCallSecondaryAction: (IslandActivity.Call) -> Unit,
+    val onCallOpenApp: (IslandActivity.Call) -> Unit,
+    val onSpringSettled: (IslandState) -> Unit
+)
 
 /**
  * Root Compose tree rendered inside the WindowManager overlay.
@@ -38,12 +64,7 @@ import kotlin.math.abs
 @Composable
 fun IslandOverlayRoot(
     uiState: IslandUiState,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    onSwipeUp: () -> Unit,
-    onSwipeHorizontal: (direction: Int) -> Unit,
-    onDemoTogglePlayPause: () -> Unit,
-    onSpringSettled: (IslandState) -> Unit,
+    callbacks: IslandOverlayCallbacks,
     modifier: Modifier = Modifier
 ) {
     val state = uiState.effectiveState
@@ -60,7 +81,7 @@ fun IslandOverlayRoot(
     }
 
     val latestState by rememberUpdatedState(state)
-    val latestOnSettled by rememberUpdatedState(onSpringSettled)
+    val latestCallbacks by rememberUpdatedState(callbacks)
 
     val dpSpec = remember(settings.effectiveDampingRatio, settings.effectiveStiffness, isExpanding) {
         IslandSpringSpecs.dpMorphSpec(settings, isExpanding)
@@ -72,13 +93,13 @@ fun IslandOverlayRoot(
     val animatedMainWidth by animateDpAsState(
         targetValue = targetDims.mainWidthDp.dp,
         animationSpec = dpSpec,
-        finishedListener = { latestOnSettled(latestState) },
+        finishedListener = { latestCallbacks.onSpringSettled(latestState) },
         label = "island_main_width"
     )
     val animatedHeight by animateDpAsState(
         targetValue = targetDims.heightDp.dp,
         animationSpec = dpSpec,
-        finishedListener = { latestOnSettled(latestState) },
+        finishedListener = { latestCallbacks.onSpringSettled(latestState) },
         label = "island_height"
     )
     val animatedCornerRadius by animateDpAsState(
@@ -123,18 +144,12 @@ fun IslandOverlayRoot(
         label = "bubble_alpha"
     )
 
-    // Subtle press scale feedback (like iOS Dynamic Island touch squish)
     var isPressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.965f else 1f,
         animationSpec = floatSpec,
         label = "press_scale"
     )
-
-    val latestOnTap by rememberUpdatedState(onTap)
-    val latestOnLongPress by rememberUpdatedState(onLongPress)
-    val latestOnSwipeUp by rememberUpdatedState(onSwipeUp)
-    val latestOnSwipeHorizontal by rememberUpdatedState(onSwipeHorizontal)
 
     val gestureModifier = Modifier
         .pointerInput(Unit) {
@@ -147,8 +162,8 @@ fun IslandOverlayRoot(
                         isPressed = false
                     }
                 },
-                onTap = { latestOnTap() },
-                onLongPress = { latestOnLongPress() }
+                onTap = { latestCallbacks.onTap() },
+                onLongPress = { latestCallbacks.onLongPress() }
             )
         }
         .pointerInput(Unit) {
@@ -162,10 +177,10 @@ fun IslandOverlayRoot(
                 onDragEnd = {
                     val threshold = 48f
                     if (abs(totalDragY) > abs(totalDragX) && totalDragY < -threshold) {
-                        latestOnSwipeUp()
+                        latestCallbacks.onSwipeUp()
                     } else if (abs(totalDragX) > threshold) {
                         val direction = if (totalDragX < 0f) 1 else -1
-                        latestOnSwipeHorizontal(direction)
+                        latestCallbacks.onSwipeHorizontal(direction)
                     }
                 },
                 onDrag = { change, dragAmount ->
@@ -188,7 +203,6 @@ fun IslandOverlayRoot(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            // Main morphing pill
             IslandPillSurface(
                 width = animatedMainWidth,
                 height = animatedHeight,
@@ -204,11 +218,11 @@ fun IslandOverlayRoot(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = compactContentAlpha
-                            }
+                            .graphicsLayer { alpha = compactContentAlpha }
                     ) {
                         when (primary) {
+                            is IslandActivity.Media -> MediaCompactContent(activity = primary)
+                            is IslandActivity.Call -> CallCompactContent(activity = primary)
                             is IslandActivity.Demo -> DemoCompactContent(activity = primary)
                         }
                     }
@@ -226,9 +240,24 @@ fun IslandOverlayRoot(
                             }
                     ) {
                         when (primary) {
+                            is IslandActivity.Media -> MediaExpandedContent(
+                                activity = primary,
+                                onPlayPause = latestCallbacks.onMediaPlayPause,
+                                onSkipPrevious = latestCallbacks.onMediaSkipPrevious,
+                                onSkipNext = latestCallbacks.onMediaSkipNext,
+                                onSeekTo = latestCallbacks.onMediaSeekTo,
+                                onOpenApp = latestCallbacks.onMediaOpenApp
+                            )
+                            is IslandActivity.Call -> CallExpandedContent(
+                                activity = primary,
+                                onAnswer = latestCallbacks.onCallAnswer,
+                                onDeclineOrHangup = latestCallbacks.onCallDeclineOrHangup,
+                                onSecondaryAction = latestCallbacks.onCallSecondaryAction,
+                                onOpenCallApp = latestCallbacks.onCallOpenApp
+                            )
                             is IslandActivity.Demo -> DemoExpandedContent(
                                 activity = primary,
-                                onTogglePlayPause = onDemoTogglePlayPause
+                                onTogglePlayPause = latestCallbacks.onDemoTogglePlayPause
                             )
                         }
                     }
@@ -252,13 +281,15 @@ fun IslandOverlayRoot(
                         }
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onTap = { latestOnSwipeHorizontal(1) }
+                                onTap = { latestCallbacks.onSwipeHorizontal(1) }
                             )
                         }
                 ) {
                     val secondary = uiState.secondaryActivity
                     if (secondary != null) {
                         when (secondary) {
+                            is IslandActivity.Media -> MediaMinimalBubbleContent(activity = secondary)
+                            is IslandActivity.Call -> CallMinimalBubbleContent(activity = secondary)
                             is IslandActivity.Demo -> DemoMinimalBubbleContent(activity = secondary)
                         }
                     }

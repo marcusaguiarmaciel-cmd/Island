@@ -1,5 +1,6 @@
 package com.island.app.core.coordinator
 
+import android.app.PendingIntent
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.island.app.core.cutout.CutoutDetector
@@ -34,13 +35,15 @@ data class IslandUiState(
     val settings: IslandSettings = IslandSettings(),
     val cutoutInfo: CutoutInfo = CutoutInfo(),
     val engineMode: OverlayEngineMode = OverlayEngineMode.None,
+    val isNotificationListenerConnected: Boolean = false,
     val isFullscreenDetected: Boolean = false,
     val isLandscapeDetected: Boolean = false
 )
 
 /**
  * Central event-driven state machine for the Dynamic Island.
- * Shared across AccessibilityService, FallbackOverlayService, and MainActivity UI.
+ * Shared across AccessibilityService, FallbackOverlayService, NotificationListenerService,
+ * MediaSessionTracker, CallTracker, and MainActivity UI.
  */
 class IslandCoordinator(
     private val appContext: Context,
@@ -49,6 +52,12 @@ class IslandCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val hapticHelper = HapticHelper(appContext)
 
+    private var mediaPlayPauseDelegate: (() -> Unit)? = null
+    private var mediaSkipNextDelegate: (() -> Unit)? = null
+    private var mediaSkipPreviousDelegate: (() -> Unit)? = null
+    private var mediaSeekToDelegate: ((Long) -> Unit)? = null
+    private var mediaOpenAppDelegate: (() -> Unit)? = null
+
     private data class InternalState(
         val activities: List<IslandActivity> = emptyList(),
         val isExpanded: Boolean = false,
@@ -56,7 +65,8 @@ class IslandCoordinator(
         val isFullscreenDetected: Boolean = false,
         val isLandscapeDetected: Boolean = false,
         val cutoutInfo: CutoutInfo = CutoutInfo(),
-        val engineMode: OverlayEngineMode = OverlayEngineMode.None
+        val engineMode: OverlayEngineMode = OverlayEngineMode.None,
+        val isNotificationListenerConnected: Boolean = false
     )
 
     private val internalState = MutableStateFlow(
@@ -98,6 +108,7 @@ class IslandCoordinator(
             settings = settings,
             cutoutInfo = internal.cutoutInfo,
             engineMode = internal.engineMode,
+            isNotificationListenerConnected = internal.isNotificationListenerConnected,
             isFullscreenDetected = internal.isFullscreenDetected,
             isLandscapeDetected = internal.isLandscapeDetected
         )
@@ -107,8 +118,26 @@ class IslandCoordinator(
         initialValue = IslandUiState(cutoutInfo = CutoutDetector.detect(appContext))
     )
 
+    fun attachMediaControls(
+        onPlayPause: () -> Unit,
+        onSkipNext: () -> Unit,
+        onSkipPrevious: () -> Unit,
+        onSeekTo: (Long) -> Unit,
+        onOpenApp: () -> Unit
+    ) {
+        mediaPlayPauseDelegate = onPlayPause
+        mediaSkipNextDelegate = onSkipNext
+        mediaSkipPreviousDelegate = onSkipPrevious
+        mediaSeekToDelegate = onSeekTo
+        mediaOpenAppDelegate = onOpenApp
+    }
+
     fun setEngineMode(mode: OverlayEngineMode) {
         internalState.update { it.copy(engineMode = mode) }
+    }
+
+    fun setNotificationListenerConnected(connected: Boolean) {
+        internalState.update { it.copy(isNotificationListenerConnected = connected) }
     }
 
     fun updateCutoutInfo(cutoutInfo: CutoutInfo) {
@@ -133,7 +162,17 @@ class IslandCoordinator(
     fun upsertActivity(activity: IslandActivity) {
         internalState.update { current ->
             val filtered = current.activities.filterNot { it.id == activity.id }
-            current.copy(activities = filtered + activity)
+            val updated = filtered + activity
+            val sorted = updated.sortedByDescending { it.priority }
+            // Keep highest priority activity in front if a higher-priority event arrives (e.g. Call)
+            val newIndex = if (sorted.firstOrNull()?.id == activity.id &&
+                activity.priority >= (current.activities.maxOfOrNull { it.priority } ?: 0)
+            ) {
+                0
+            } else {
+                current.activeIndex.coerceIn(0, sorted.lastIndex.coerceAtLeast(0))
+            }
+            current.copy(activities = updated, activeIndex = newIndex)
         }
     }
 
@@ -148,10 +187,17 @@ class IslandCoordinator(
         }
     }
 
-    fun clearAllActivities() {
+    fun clearDemoActivities() {
         cancelAutoCollapse()
-        internalState.update {
-            it.copy(activities = emptyList(), isExpanded = false, activeIndex = 0)
+        internalState.update { current ->
+            val realOnly = current.activities.filterNot {
+                it is IslandActivity.Demo || (it is IslandActivity.Call && it.isSimulated)
+            }
+            current.copy(
+                activities = realOnly,
+                isExpanded = false,
+                activeIndex = 0
+            )
         }
     }
 
@@ -159,7 +205,13 @@ class IslandCoordinator(
         if (uiState.value.primaryActivity == null) return
         triggerHaptic(HapticType.Expand)
         internalState.update { it.copy(isExpanded = true) }
-        scheduleAutoCollapse()
+        scheduleAutoCollapseIfAllowed()
+    }
+
+    fun expandForIncomingCall() {
+        cancelAutoCollapse()
+        triggerHaptic(HapticType.Expand)
+        internalState.update { it.copy(isExpanded = true, activeIndex = 0) }
     }
 
     fun collapse() {
@@ -179,14 +231,15 @@ class IslandCoordinator(
             current.copy(activeIndex = next)
         }
         if (internalState.value.isExpanded) {
-            scheduleAutoCollapse()
+            scheduleAutoCollapseIfAllowed()
         }
     }
+
+    // ---- Gestures ----
 
     fun onTapGesture() {
         val current = uiState.value
         if (current.primaryActivity == null) {
-            // In Idle state, give a subtle tactile response
             triggerHaptic(HapticType.Tap)
             return
         }
@@ -217,59 +270,143 @@ class IslandCoordinator(
         }
     }
 
+    // ---- Media Controls ----
+
+    fun onMediaPlayPause() {
+        triggerHaptic(HapticType.Tap)
+        mediaPlayPauseDelegate?.invoke()
+        if (internalState.value.isExpanded) scheduleAutoCollapseIfAllowed()
+    }
+
+    fun onMediaSkipNext() {
+        triggerHaptic(HapticType.Tap)
+        mediaSkipNextDelegate?.invoke()
+        if (internalState.value.isExpanded) scheduleAutoCollapseIfAllowed()
+    }
+
+    fun onMediaSkipPrevious() {
+        triggerHaptic(HapticType.Tap)
+        mediaSkipPreviousDelegate?.invoke()
+        if (internalState.value.isExpanded) scheduleAutoCollapseIfAllowed()
+    }
+
+    fun onMediaSeekTo(positionMs: Long) {
+        triggerHaptic(HapticType.Tap)
+        mediaSeekToDelegate?.invoke(positionMs)
+        if (internalState.value.isExpanded) scheduleAutoCollapseIfAllowed()
+    }
+
+    fun onMediaOpenApp() {
+        triggerHaptic(HapticType.Expand)
+        collapse()
+        mediaOpenAppDelegate?.invoke()
+    }
+
+    // ---- Call Controls ----
+
+    fun onCallAnswer(call: IslandActivity.Call) {
+        triggerHaptic(HapticType.Expand)
+        if (call.isSimulated) {
+            upsertActivity(
+                call.copy(
+                    isIncoming = false,
+                    subtitle = "Em chamada • Simulação",
+                    startTimeMs = System.currentTimeMillis(),
+                    priority = 90
+                )
+            )
+            collapse()
+            return
+        }
+        sendPendingIntentSafely(call.answerIntent)
+        collapse()
+    }
+
+    fun onCallDeclineOrHangup(call: IslandActivity.Call) {
+        triggerHaptic(HapticType.Dismiss)
+        if (call.isSimulated) {
+            removeActivity(call.id)
+            return
+        }
+        sendPendingIntentSafely(call.declineOrHangupIntent)
+        collapse()
+    }
+
+    fun onCallSecondaryAction(call: IslandActivity.Call) {
+        triggerHaptic(HapticType.Tap)
+        sendPendingIntentSafely(call.secondaryActionIntent)
+        if (internalState.value.isExpanded) scheduleAutoCollapseIfAllowed()
+    }
+
+    fun onCallOpenApp(call: IslandActivity.Call) {
+        triggerHaptic(HapticType.Expand)
+        collapse()
+        if (!sendPendingIntentSafely(call.contentIntent)) {
+            PermissionHelper.launchPackage(appContext, call.packageName)
+        }
+    }
+
+    // ---- Demo / Test Helpers ----
+
     fun onDemoTogglePlayPause() {
         val primary = uiState.value.primaryActivity as? IslandActivity.Demo ?: return
         triggerHaptic(HapticType.Tap)
         upsertActivity(primary.copy(isPlaying = !primary.isPlaying))
         if (internalState.value.isExpanded) {
-            scheduleAutoCollapse()
+            scheduleAutoCollapseIfAllowed()
         }
     }
 
-    /**
-     * Phase 1 interactive showcase helper: lets the user switch between Idle, Compact,
-     * Minimal (2 concurrent activities), and Expanded directly from the app screen.
-     */
     fun applyPreviewState(targetState: IslandState) {
         when (targetState) {
-            IslandState.Hidden -> clearAllActivities()
-            IslandState.Idle -> clearAllActivities()
+            IslandState.Hidden, IslandState.Idle -> clearDemoActivities()
             IslandState.Compact -> {
                 cancelAutoCollapse()
-                internalState.update {
-                    it.copy(
-                        activities = listOf(createDemoMusicActivity()),
-                        isExpanded = false,
-                        activeIndex = 0
-                    )
-                }
+                upsertActivity(createDemoMusicActivity())
+                internalState.update { it.copy(isExpanded = false) }
             }
             IslandState.Minimal -> {
                 cancelAutoCollapse()
-                internalState.update {
-                    it.copy(
-                        activities = listOf(
-                            createDemoMusicActivity(),
-                            createDemoTimerActivity()
-                        ),
-                        isExpanded = false,
-                        activeIndex = 0
-                    )
-                }
+                upsertActivity(createDemoMusicActivity())
+                upsertActivity(createDemoTimerActivity())
+                internalState.update { it.copy(isExpanded = false) }
             }
             IslandState.Expanded -> {
-                val existing = internalState.value.activities
-                val list = existing.ifEmpty { listOf(createDemoMusicActivity()) }
-                internalState.update {
-                    it.copy(
-                        activities = list,
-                        isExpanded = true,
-                        activeIndex = 0
-                    )
+                if (internalState.value.activities.isEmpty()) {
+                    upsertActivity(createDemoMusicActivity())
                 }
-                scheduleAutoCollapse()
+                internalState.update { it.copy(isExpanded = true) }
+                scheduleAutoCollapseIfAllowed()
             }
         }
+    }
+
+    fun simulateIncomingCall() {
+        val simulated = IslandActivity.Call(
+            id = SIMULATED_CALL_ID,
+            callerName = "Ana Carolina",
+            subtitle = "Chamada recebida • WhatsApp",
+            isIncoming = true,
+            startTimeMs = System.currentTimeMillis(),
+            isSimulated = true,
+            priority = 100
+        )
+        upsertActivity(simulated)
+        expandForIncomingCall()
+    }
+
+    fun simulateOngoingCall() {
+        val simulated = IslandActivity.Call(
+            id = SIMULATED_CALL_ID,
+            callerName = "Ana Carolina",
+            subtitle = "Em chamada • Telefone",
+            isIncoming = false,
+            startTimeMs = System.currentTimeMillis() - 42_000L,
+            isSimulated = true,
+            priority = 90
+        )
+        upsertActivity(simulated)
+        collapse()
     }
 
     private fun executeGestureAction(action: IslandGestureAction) {
@@ -292,7 +429,11 @@ class IslandCoordinator(
             IslandGestureAction.OpenSourceApp -> {
                 triggerHaptic(HapticType.Expand)
                 collapse()
-                PermissionHelper.launchPackage(appContext, current.primaryActivity?.packageName)
+                when (val primary = current.primaryActivity) {
+                    is IslandActivity.Media -> mediaOpenAppDelegate?.invoke()
+                    is IslandActivity.Call -> onCallOpenApp(primary)
+                    else -> PermissionHelper.launchPackage(appContext, primary?.packageName)
+                }
             }
             IslandGestureAction.CycleActivity -> cycleActivity(1)
             IslandGestureAction.DismissActivity -> {
@@ -305,8 +446,12 @@ class IslandCoordinator(
         }
     }
 
-    private fun scheduleAutoCollapse() {
+    private fun scheduleAutoCollapseIfAllowed() {
         cancelAutoCollapse()
+        val primary = uiState.value.primaryActivity
+        // Never auto-collapse an incoming ringing call
+        if (primary is IslandActivity.Call && primary.isIncoming) return
+
         val delayMs = uiState.value.settings.autoCollapseDelayMs
         if (delayMs <= 0L) return
         autoCollapseJob = scope.launch {
@@ -318,6 +463,14 @@ class IslandCoordinator(
     private fun cancelAutoCollapse() {
         autoCollapseJob?.cancel()
         autoCollapseJob = null
+    }
+
+    private fun sendPendingIntentSafely(pendingIntent: PendingIntent?): Boolean {
+        if (pendingIntent == null) return false
+        return runCatching {
+            pendingIntent.send()
+            true
+        }.getOrDefault(false)
     }
 
     private enum class HapticType { Tap, Expand, Dismiss }
@@ -338,7 +491,7 @@ class IslandCoordinator(
         badgeText = "♫",
         isPlaying = true,
         progress = 0.38f,
-        priority = 60,
+        priority = 45,
         accentColorArgb = 0xFF38BDF8
     )
 
@@ -349,7 +502,11 @@ class IslandCoordinator(
         badgeText = "⏱",
         isPlaying = true,
         progress = 0.65f,
-        priority = 50,
+        priority = 40,
         accentColorArgb = 0xFFFF9F0A
     )
+
+    companion object {
+        private const val SIMULATED_CALL_ID = "simulated_call"
+    }
 }

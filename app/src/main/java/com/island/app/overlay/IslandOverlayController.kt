@@ -15,6 +15,7 @@ import com.island.app.core.coordinator.IslandCoordinator
 import com.island.app.core.coordinator.IslandUiState
 import com.island.app.core.cutout.CutoutDetector
 import com.island.app.core.model.IslandState
+import com.island.app.ui.island.IslandOverlayCallbacks
 import com.island.app.ui.island.IslandOverlayRoot
 import com.island.app.ui.island.computeTargetDimensionsDp
 import kotlinx.coroutines.CoroutineScope
@@ -66,16 +67,28 @@ class IslandOverlayController(
             owner.attachToView(this)
             setContent {
                 val uiState by coordinator.uiState.collectAsState()
-                IslandOverlayRoot(
-                    uiState = uiState,
+                val callbacks = IslandOverlayCallbacks(
                     onTap = coordinator::onTapGesture,
                     onLongPress = coordinator::onLongPressGesture,
                     onSwipeUp = coordinator::onSwipeUpGesture,
                     onSwipeHorizontal = coordinator::onSwipeHorizontalGesture,
                     onDemoTogglePlayPause = coordinator::onDemoTogglePlayPause,
+                    onMediaPlayPause = coordinator::onMediaPlayPause,
+                    onMediaSkipPrevious = coordinator::onMediaSkipPrevious,
+                    onMediaSkipNext = coordinator::onMediaSkipNext,
+                    onMediaSeekTo = coordinator::onMediaSeekTo,
+                    onMediaOpenApp = coordinator::onMediaOpenApp,
+                    onCallAnswer = coordinator::onCallAnswer,
+                    onCallDeclineOrHangup = coordinator::onCallDeclineOrHangup,
+                    onCallSecondaryAction = coordinator::onCallSecondaryAction,
+                    onCallOpenApp = coordinator::onCallOpenApp,
                     onSpringSettled = { settledState ->
                         shrinkWindowToFitSettledState(settledState)
                     }
+                )
+                IslandOverlayRoot(
+                    uiState = uiState,
+                    callbacks = callbacks
                 )
             }
         }

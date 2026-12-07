@@ -32,9 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.island.app.core.model.IslandActivity
 import com.island.app.core.model.IslandState
 import com.island.app.core.model.OverlayEngineMode
 import com.island.app.core.model.SpringPreset
@@ -84,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Phase1ControlScreen(viewModel = viewModel)
+                    Phase2ControlScreen(viewModel = viewModel)
                 }
             }
         }
@@ -101,7 +105,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Phase1ControlScreen(viewModel: MainViewModel) {
+private fun Phase2ControlScreen(viewModel: MainViewModel) {
     val uiState by viewModel.islandUiState.collectAsStateWithLifecycle()
     val perms by viewModel.permissions.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -138,12 +142,117 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Fase 1 • Overlay & Física de Mola iOS",
+                    text = "Fase 2 • Mídia (Palette API) & Chamadas",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             EngineStatusBadge(mode = uiState.engineMode)
+        }
+
+        // Phase 2: Media & Calls Listener Card
+        SectionCard(title = "Mídia & Chamadas em Tempo Real", icon = Icons.Rounded.MusicNote) {
+            Text(
+                text = "Conceda Acesso a Notificações para a ilha detectar Spotify, YouTube Music, Apple Music e chamadas (Telefone, WhatsApp, Telegram, Meet).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Button(
+                onClick = { PermissionHelper.openNotificationListenerSettings(context) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (perms.notificationListenerEnabled) {
+                        Color(0xFF16A34A)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+            ) {
+                Icon(
+                    imageVector = if (perms.notificationListenerEnabled) {
+                        Icons.Rounded.CheckCircle
+                    } else {
+                        Icons.Rounded.NotificationsActive
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (perms.notificationListenerEnabled) {
+                        "Acesso a Notificações Ativo"
+                    } else {
+                        "Ativar Acesso a Notificações"
+                    }
+                )
+            }
+
+            // Live activity indicator
+            val livePrimary = uiState.primaryActivity
+            if (livePrimary is IslandActivity.Media || livePrimary is IslandActivity.Call) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val summary = when (livePrimary) {
+                    is IslandActivity.Media -> "Tocando: ${livePrimary.title} — ${livePrimary.artist}"
+                    is IslandActivity.Call -> if (livePrimary.isIncoming) {
+                        "Chamada recebida: ${livePrimary.callerName}"
+                    } else {
+                        "Em chamada: ${livePrimary.callerName}"
+                    }
+                    else -> ""
+                }
+                Text(
+                    text = summary,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Simular Chamadas (teste rápido)",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = viewModel::simulateIncomingCall,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Recebida", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = viewModel::simulateOngoingCall,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Em andamento", fontSize = 12.sp)
+                }
+            }
         }
 
         // Overlay engine card
@@ -173,7 +282,6 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Primary: AccessibilityService
             Button(
                 onClick = { PermissionHelper.openAccessibilitySettings(context) },
                 modifier = Modifier.fillMaxWidth(),
@@ -207,7 +315,6 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Fallback: SYSTEM_ALERT_WINDOW
             OutlinedButton(
                 onClick = {
                     if (!perms.overlayGranted) {
@@ -242,20 +349,13 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
         }
 
         // Interactive state test card
-        SectionCard(title = "Testar Estados & Animação de Mola", icon = Icons.Rounded.Tune) {
-            Text(
-                text = "Toque nos botões abaixo ou interaja direto na ilha (toque, toque longo, swipe p/ cima e swipe lateral).",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
+        SectionCard(title = "Testar Estados & Física de Mola", icon = Icons.Rounded.Tune) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val states = listOf(
-                    IslandState.Idle to "Idle",
+                    IslandState.Idle to "Limpar demos",
                     IslandState.Compact to "Compact",
                     IslandState.Minimal to "Minimal (2x)",
                     IslandState.Expanded to "Expanded"
@@ -269,7 +369,7 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "Preset de Mola (Spring)",
                 fontSize = 13.sp,
@@ -288,14 +388,14 @@ private fun Phase1ControlScreen(viewModel: MainViewModel) {
             }
         }
 
-        // Camera alignment card (great for fine-tuning on Galaxy S26)
+        // Camera alignment card
         SectionCard(title = "Posição da Câmera (DisplayCutout)", icon = Icons.Rounded.CameraFront) {
             val cutout = uiState.cutoutInfo
             val statusText = if (cutout.hasCutout) {
                 "Câmera detectada: ${cutout.cutoutWidthPx}×${cutout.cutoutHeightPx}px " +
                     "(topo ${cutout.cutoutTopPx}px, centroX Δ${cutout.centerXOffsetFromScreenCenterPx}px)"
             } else {
-                "Nenhum recorte detectado (usando altura da barra de status: ${cutout.statusBarHeightPx}px)"
+                "Nenhum recorte detectado (barra de status: ${cutout.statusBarHeightPx}px)"
             }
 
             Text(

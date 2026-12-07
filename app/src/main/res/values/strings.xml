@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Island</string>
     <string name="accessibility_service_label">Island Overlay</string>
+    <string name="notification_listener_label">Island Notificações e Mídia</string>
     <string name="accessibility_service_description">Permite exibir a Dynamic Island sobre a barra de status e ao redor da câmera frontal, ocultando automaticamente em vídeos e jogos em tela cheia. O Island não lê senhas nem conteúdo digitado.</string>
     <string name="fallback_channel_name">Serviço da Ilha (Modo Sobreposição)</string>
     <string name="fallback_channel_description">Mantém o overlay da Dynamic Island ativo quando o serviço de Acessibilidade não está habilitado.</string>

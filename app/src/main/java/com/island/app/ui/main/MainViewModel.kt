@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 
 data class PermissionSnapshot(
     val accessibilityEnabled: Boolean = false,
+    val notificationListenerEnabled: Boolean = false,
     val overlayGranted: Boolean = false,
     val notificationsGranted: Boolean = false
 )
@@ -63,6 +64,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         coordinator.applyPreviewState(state)
     }
 
+    fun simulateIncomingCall() {
+        coordinator.simulateIncomingCall()
+    }
+
+    fun simulateOngoingCall() {
+        coordinator.simulateOngoingCall()
+    }
+
     fun updateOffset(xDp: Float, yDp: Float) {
         viewModelScope.launch {
             settingsRepository.setOffset(xDp, yDp)
@@ -100,6 +109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun readPermissions(): PermissionSnapshot = PermissionSnapshot(
         accessibilityEnabled = PermissionHelper.isAccessibilityServiceEnabled(app),
+        notificationListenerEnabled = PermissionHelper.isNotificationListenerEnabled(app),
         overlayGranted = PermissionHelper.canDrawOverlays(app),
         notificationsGranted = PermissionHelper.hasNotificationPermission(app)
     )
